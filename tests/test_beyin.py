@@ -444,5 +444,20 @@ class InstallTest(unittest.TestCase):
         self.assertIn(str(self.root / CONFIGS[0]), done.stderr.decode("utf-8"))
 
 
+class CatalogTest(unittest.TestCase):
+    def test_catalog_rows(self):
+        katalog = Path(__file__).resolve().parents[1] / "katalog"
+        for name in ("repolar", "skiller", "pluginler"):
+            lines = (katalog / f"{name}.md").read_text(encoding="utf-8").splitlines()
+            table = [line for line in lines if line.startswith("|")]
+            self.assertGreater(len(table), 2, name)
+            for line in table[2:]:  # başlık ve ayraç hariç
+                cells = [cell.strip() for cell in line.strip("|").split("|")]
+                self.assertEqual(len(cells), 6, line)
+                self.assertRegex(cells[0], r"^\[[^\]]+\]\(https://[^)\s]+\)$")
+                self.assertIn(cells[4], ("denendi", "denenmedi"), line)
+                self.assertRegex(cells[5], r"^\d{4}-\d{2}-\d{2}$")
+
+
 if __name__ == "__main__":
     unittest.main()

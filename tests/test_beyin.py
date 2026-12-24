@@ -56,6 +56,20 @@ class SearchTest(unittest.TestCase):
     def test_turkish_case(self):
         self.assertEqual(beyin.words("İNGİLİZCE SINAVI"), beyin.words("ingilizce sınavı"))
 
+    def test_dotless_i_folded(self):
+        self.assertEqual(beyin.words("API Instagram"), beyin.words("api instagram"))
+
+    def test_prefix_needs_four_letters(self):
+        self.note("ders.md", "ders")
+        self.note("kod.md", "kod")
+        self.assertEqual(self.paths("dersler"), ["bilgi/ders.md"])
+        self.assertEqual(self.paths("kodlar"), [])
+
+    def test_filler_words(self):
+        self.assertEqual(beyin.words(
+            "tamam evet hayır HAYIR lütfen devam olsun yap yapalım istiyorum "
+            "bak bakar lazım şunu bunlar the and for mısın"), set())
+
     def test_suffix(self):
         self.note("okul.md", "sınav tarihi haziranda")
         self.assertEqual(self.paths("sınavlar"), ["bilgi/okul.md"])

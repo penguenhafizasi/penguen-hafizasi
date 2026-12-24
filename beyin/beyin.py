@@ -7,11 +7,19 @@ FILES = ("ben", "kurallar", "son-oturum", "konular")
 PER_FILE = 2000  # başlık, kırpma işareti ve ayraç dahil
 TOTAL = 8000
 SNIPPET = 800
-STOPWORDS = set("""
+
+
+def _fold(text: str) -> str:
+    """Küçük harfe çevirir; I, İ, ı ve i tek harf olur (API == api)."""
+    return unicodedata.normalize("NFC", text).replace("İ", "i").lower().replace("ı", "i")
+
+
+STOPWORDS = set(_fold("""
 ama ancak bana beni benim bile bir biraz birkaç böyle bunu bunun çok çünkü daha değil diye
 fakat gibi göre hangi hem hep her hiç için ile ise kadar mısın misin nasıl neden nedir olan
 olarak oldu olur onu onun sana seni senin şey şimdi şöyle sonra var veya yani yok
-""".split())
+tamam evet hayır lütfen devam olsun yap yapalım istiyorum bak bakar lazım şunu bunlar the and for
+""").split())
 
 
 def load_memory(root: Path) -> str:
@@ -33,8 +41,7 @@ def load_memory(root: Path) -> str:
 
 def words(text: str) -> set[str]:
     """Metnin kökleri: 3+ harfli, etkisiz olmayan sözcüklerin ilk 5 harfi."""
-    text = unicodedata.normalize("NFC", text).replace("I", "ı").replace("İ", "i").lower()
-    return {w[:5] for w in re.findall(r"[^\W\d_]{3,}", text) if w not in STOPWORDS}
+    return {w[:5] for w in re.findall(r"[^\W\d_]{3,}", _fold(text)) if w not in STOPWORDS}
 
 
 def _score(query: set[str], text: str) -> int:

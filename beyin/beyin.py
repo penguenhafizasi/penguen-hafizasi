@@ -165,26 +165,60 @@ def handle(client: str, event: str, data: dict, root: Path) -> dict | None:
     return {"decision": "continue" if antigravity else "block", "reason": STOP_REASON}
 
 
+ENCODED = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+# kur'un yazdığı anahtarlar; başkası varsa dosyada kullanıcının ayarı vardır
+OUR_KEYS = {"hooks", "akilda", "SessionStart", "UserPromptSubmit", "PreInvocation", "Stop",
+            "type", "command", "args", "commandWindows"}
+
+
 def win_command(argv: list[str]) -> str:
     """argv'yi Windows'ta tırnak derdi olmadan çalışan tek komut satırına çevirir."""
     # PowerShell kıvrık tırnakları da tek tırnak sayar
     quoted = " ".join("'" + re.sub("['\u2018\u2019\u201a\u201b]", r"\g<0>\g<0>", a) + "'" for a in argv)
     encoded = base64.b64encode(f"& {quoted}".encode("utf-16-le")).decode("ascii")
-    return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
+    return ENCODED + encoded
+
+
+def _runs_us(handler: dict) -> bool:
+    """Handler'daki her komut yalnız `<python> …/beyin.py hook <istemci> <olay>` mi?"""
+    lines = []
+    for key in ("command", "commandWindows"):
+        if key in handler:
+            line = handler[key]
+            encoded = line.removeprefix(ENCODED)
+            if encoded != line:
+                line = base64.b64decode(encoded, validate=True).decode("utf-16-le").removeprefix("& ")
+            lines.append(line)
+    if "args" in handler:  # kabuksuz biçim: command tek başına programdır
+        argvs = [[handler["command"], *handler["args"]]]
+    else:
+        argvs = [shlex.split(line) for line in lines]
+    return bool(argvs) and all(
+        len(argv) == 5 and Path(argv[1]).name == "beyin.py" and argv[2] == "hook" for argv in argvs)
 
 
 def _is_ours(path: Path) -> bool:
-    """path yoksa ya da beyin.py'den söz eden geçerli bir JSON ise True."""
+    """path yoksa ya da içindeki her şeyi `kur` yazmışsa True; emin olunamıyorsa False."""
+    handlers = []
+
+    def known(node) -> bool:
+        if isinstance(node, list):
+            return all(map(known, node))
+        if not isinstance(node, dict) or not node.keys() <= OUR_KEYS:
+            return False
+        if "type" in node or "command" in node:
+            handlers.append(node)
+            return True
+        return all(map(known, node.values()))
+
     try:
-        text = path.read_text(encoding="utf-8-sig")
-        json.loads(text)
-        for encoded in re.findall(r"-EncodedCommand ([A-Za-z0-9+/=]+)", text):
-            text += base64.b64decode(encoded).decode("utf-16-le")
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
+        return (isinstance(config, dict) and known(config)
+                and bool(handlers) and all(map(_runs_us, handlers)))
     except FileNotFoundError:
         return True
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
-    return "beyin.py" in text
 
 
 def install(root: Path) -> list[Path]:
@@ -213,11 +247,15 @@ def install(root: Path) -> list[Path]:
     foreign = [str(path) for path in configs if not _is_ours(path)]
     if foreign:
         raise SystemExit("akılda: bu dosyalar senin ayarın gibi görünüyor, hiçbir şey yazılmadı:\n"
-                         + "\n".join(foreign))
-    for path in configs:
-        path.parent.mkdir(exist_ok=True)
-    for path, config in configs.items():
-        path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                         + "\n".join(foreign)
+                         + "\nHook'ları elle birleştir ya da dosyayı yeniden adlandırıp `kur`u tekrar çalıştır.")
+    try:
+        for path in configs:
+            path.parent.mkdir(exist_ok=True)
+        for path, config in configs.items():
+            path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(f"akılda: {path} yazılamadı: {error.strerror}")
     return list(configs)
 
 

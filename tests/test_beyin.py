@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "beyin"))
@@ -353,7 +354,7 @@ class InstallTest(unittest.TestCase):
         # betik yolu yalnız base64 içinde: dosya yine bizim sayılmalı
         path = self.root / ".agents" / "hooks.json"
         path.parent.mkdir()
-        command = beyin.win_command(["python", "eski/beyin.py"])
+        command = beyin.win_command(["python", "eski/beyin.py", "hook", "antigravity", "stop"])
         path.write_text(json.dumps({"akilda": {"Stop": [{"command": command}]}}), encoding="utf-8")
         beyin.install(self.root)
         self.assertIn("SessionStart", self.config(".agents/hooks.json")["akilda"])
@@ -373,6 +374,43 @@ class InstallTest(unittest.TestCase):
                 self.assertIn(str(path), str(caught.exception))
                 self.assertEqual(path.read_bytes(), content)
                 self.assertEqual([c for c in CONFIGS if (self.root / c).exists()], [name])
+
+    def assert_kept(self, name, config):
+        path = self.root / name
+        path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+        before = [(self.root / c).read_bytes() for c in CONFIGS]
+        with self.assertRaises(SystemExit) as caught:
+            beyin.install(self.root)
+        self.assertIn(str(path), str(caught.exception))
+        self.assertIn("elle", str(caught.exception))
+        self.assertEqual([(self.root / c).read_bytes() for c in CONFIGS], before)
+
+    def test_install_keeps_user_additions_to_our_config(self):
+        beyin.install(self.root)
+        name = CONFIGS[0]
+        ours = (self.root / name).read_text(encoding="utf-8")
+        theirs = {"type": "command", "command": "echo benim"}
+        script = str(self.root / "beyin.py")
+        edits = (
+            lambda c: c.update(permissions={"allow": ["Bash"]}),
+            lambda c: c["hooks"].update(PreToolUse=[{"hooks": [theirs]}]),
+            lambda c: c["hooks"]["Stop"][0]["hooks"].append(theirs),
+            lambda c: c["hooks"]["Stop"][0]["hooks"].append(
+                {"type": "command", "command": f"{shlex.join(['py', script, 'hook', 'claude', 'stop'])} && echo"}),
+            lambda c: c["hooks"]["Stop"][0].update(matcher="x"),
+            lambda c: c["hooks"]["Stop"][0]["hooks"][0].update(timeout=5),
+        )
+        for edit in edits:
+            config = json.loads(ours)
+            edit(config)
+            self.assert_kept(name, config)
+
+    def test_install_write_error_is_short_message(self):
+        with mock.patch.object(Path, "write_text", side_effect=PermissionError(13, "izin yok")):
+            with self.assertRaises(SystemExit) as caught:
+                beyin.install(self.root)
+        self.assertIn("yazılamadı", str(caught.exception))
+        self.assertIn(str(self.root / CONFIGS[0]), str(caught.exception))
 
     def test_generated_command_runs(self):
         (self.root / "bilgi").mkdir()

@@ -1,3 +1,7 @@
+import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +107,196 @@ class SearchTest(unittest.TestCase):
         self.note("şule öz/ğü İ.md", "sınav İngilizce", encoding="utf-8-sig")
         (self.root / "bilgi" / "klasor.md").mkdir()  # okunamaz: atlanır
         self.assertEqual(beyin.search(self.root, "İNGİLİZCE"), [("bilgi/şule öz/ğü İ.md", "sınav İngilizce")])
+
+
+CLIENTS = ("claude", "codex", "antigravity")
+REASON = "Bitirmeden hafiza/son-oturum.md dosyasını bu oturumun özetiyle yeniden yaz."
+
+
+def injected(client, out):
+    if client == "antigravity":
+        return out["injectSteps"][0]["systemMessage"]["systemMessage"]
+    return out["hookSpecificOutput"]["additionalContext"]
+
+
+def data_for(client, prompt=None, session="oturum-1"):
+    antigravity = client == "antigravity"
+    data = {"conversationId" if antigravity else "session_id": session}
+    if prompt is not None:
+        data["lastUserInput" if antigravity else "prompt"] = prompt
+    return data
+
+
+class HandleTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "hafiza").mkdir()
+        (self.root / "bilgi").mkdir()
+        (self.root / "hafiza" / "ben.md").write_text("Şule", encoding="utf-8")
+        (self.root / "bilgi" / "okul.md").write_text("sınav tarihi haziran", encoding="utf-8")
+
+    def handle(self, client, event, prompt=None, **extra):
+        return beyin.handle(client, event, data_for(client, prompt) | extra, self.root)
+
+    def state(self):
+        [path] = (self.root / ".durum").glob("*.json")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def reset(self):
+        shutil.rmtree(self.root / ".durum", ignore_errors=True)
+
+    def stopped(self, client="claude", **extra):
+        """start + üç farklı istem; son-oturum.md oturumdan eski."""
+        summary = self.root / "hafiza" / "son-oturum.md"
+        summary.write_text("eski", encoding="utf-8")
+        os.utime(summary, (0, 0))
+        self.handle(client, "start")
+        for i in range(3):
+            self.handle(client, "prompt", f"istem {i}")
+        return self.handle(client, "stop", **extra)
+
+    def test_start_shape(self):
+        for client in CLIENTS:
+            out = self.handle(client, "start")
+            text = beyin.load_memory(self.root)
+            if client == "antigravity":
+                self.assertEqual(out, {"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+            else:
+                self.assertEqual(out, {"hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": text}})
+
+    def test_start_without_memory_is_none(self):
+        (self.root / "hafiza" / "ben.md").unlink()
+        self.assertIsNone(self.handle("claude", "start"))
+
+    def test_start_keeps_existing_state(self):
+        self.handle("claude", "start")
+        self.handle("claude", "prompt", "merhaba")
+        before = self.state()
+        self.handle("claude", "start")
+        self.assertEqual(self.state(), before)
+
+    def test_prompt_match_and_no_match(self):
+        for client in CLIENTS:
+            self.reset()
+            self.handle(client, "start")
+            out = self.handle(client, "prompt", "sınav ne zaman")
+            self.assertIn("bilgi/okul.md\nsınav tarihi haziran", injected(client, out))
+            self.assertNotIn("Şule", injected(client, out))
+            if client != "antigravity":
+                self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+            self.assertIsNone(self.handle(client, "prompt", "kedi maması"))
+            self.assertEqual(self.state()["prompts"], 2)
+
+    def test_prompt_budget(self):
+        for i in range(3):
+            (self.root / "bilgi" / f"{'u' * 200}{i}.md").write_text("sınav " * 500, encoding="utf-8")
+        self.handle("antigravity", "start")
+        for name in beyin.FILES:
+            (self.root / "hafiza" / f"{name}.md").write_text("x" * 5000, encoding="utf-8")
+        self.reset()
+        out = self.handle("antigravity", "prompt", "sınav")
+        self.assertLessEqual(len(injected("antigravity", out)), 8000)
+
+    def test_antigravity_dedupes_prompt(self):
+        self.handle("antigravity", "start")
+        self.assertIsNotNone(self.handle("antigravity", "prompt", "sınav"))
+        self.assertIsNone(self.handle("antigravity", "prompt", "sınav"))
+        self.assertEqual(self.state()["prompts"], 1)
+
+    def test_antigravity_first_prompt_without_start_loads_memory(self):
+        out = self.handle("antigravity", "prompt", "sınav")
+        text = injected("antigravity", out)
+        self.assertIn("## ben\nŞule", text)
+        self.assertIn("bilgi/okul.md", text)
+        self.assertIsNone(self.handle("antigravity", "prompt", "sınav"))
+
+    def test_stop_blocks_once(self):
+        for client in CLIENTS:
+            self.reset()
+            decision = "continue" if client == "antigravity" else "block"
+            self.assertEqual(self.stopped(client), {"decision": decision, "reason": REASON})
+            self.assertIsNone(self.handle(client, "stop"))
+
+    def test_stop_quiet_under_three_prompts(self):
+        self.handle("claude", "start")
+        for i in range(2):
+            self.handle("claude", "prompt", f"istem {i}")
+        self.assertIsNone(self.handle("claude", "stop"))
+        self.assertFalse(self.state()["asked"])
+
+    def test_stop_quiet_without_state(self):
+        self.assertIsNone(self.handle("claude", "stop"))
+
+    def test_stop_quiet_when_summary_written(self):
+        self.stopped()
+        self.reset()
+        self.handle("claude", "start")
+        for i in range(3):
+            self.handle("claude", "prompt", f"istem {i}")
+        summary = self.root / "hafiza" / "son-oturum.md"
+        os.utime(summary, (self.state()["start"] + 5,) * 2)
+        self.assertIsNone(self.handle("claude", "stop"))
+
+    def test_stop_respects_loop_flag(self):
+        for client, flag in (("claude", "stop_hook_active"), ("codex", "stop_hook_active"),
+                             ("antigravity", "continuationActive")):
+            self.reset()
+            self.assertIsNone(self.stopped(client, **{flag: True}))
+
+    def test_missing_session_and_corrupt_state(self):
+        self.assertIsNone(beyin.handle("claude", "prompt", {}, self.root))
+        [path] = (self.root / ".durum").glob("*.json")
+        for bad in ("{", "[]", "{}"):
+            path.write_text(bad, encoding="utf-8")
+            self.assertIsNone(beyin.handle("claude", "stop", {}, self.root))
+            beyin.handle("claude", "prompt", {"prompt": "merhaba"}, self.root)
+            self.assertEqual(self.state()["prompts"], 1)
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "Şule Öz beyin"
+        self.root.mkdir()
+        shutil.copy(beyin.__file__, self.root / "beyin.py")
+        (self.root / "bilgi").mkdir()
+        (self.root / "bilgi" / "okul.md").write_text("sınav İngilizce", encoding="utf-8")
+
+    def run_hook(self, client, event, stdin):
+        # PYTHONIOENCODING yok sayılmalı: betik utf-8'i kendisi ayarlar
+        env = os.environ | {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        return subprocess.run(
+            [sys.executable, str(self.root / "beyin.py"), "hook", client, event],
+            input=stdin.encode("utf-8"), capture_output=True, env=env, timeout=30)
+
+    def test_utf8_round_trip_and_root(self):
+        payload = json.dumps(data_for("claude", "İNGİLİZCE sınavı"), ensure_ascii=False)
+        done = self.run_hook("claude", "prompt", payload)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("sınav İngilizce", injected("claude", json.loads(done.stdout.decode("utf-8"))))
+        self.assertTrue((self.root / ".durum").is_dir())
+
+    def test_none_output(self):
+        self.assertEqual(self.run_hook("codex", "stop", "{}").stdout, b"")
+        self.assertEqual(self.run_hook("antigravity", "stop", "{}").stdout.strip(), b"{}")
+
+    def test_bad_stdin_exits_zero(self):
+        for client in CLIENTS:
+            for event in ("start", "prompt", "stop"):
+                for stdin in ("", "{", "[]"):
+                    done = self.run_hook(client, event, stdin)
+                    self.assertEqual(done.returncode, 0, (client, event, stdin, done.stderr))
+                    if client == "antigravity":
+                        json.loads(done.stdout)
+
+    def test_bad_arguments_exit_zero(self):
+        done = self.run_hook("başka", "olay", "{}")
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, b"")
 
 
 if __name__ == "__main__":

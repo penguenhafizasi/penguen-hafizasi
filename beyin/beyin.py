@@ -1,7 +1,10 @@
 """akılda: ikinci beyin motoru."""
+import base64
 import hashlib
 import json
+import os
 import re
+import shlex
 import sys
 import time
 import unicodedata
@@ -162,8 +165,71 @@ def handle(client: str, event: str, data: dict, root: Path) -> dict | None:
     return {"decision": "continue" if antigravity else "block", "reason": STOP_REASON}
 
 
+def win_command(argv: list[str]) -> str:
+    """argv'yi Windows'ta tırnak derdi olmadan çalışan tek komut satırına çevirir."""
+    # PowerShell kıvrık tırnakları da tek tırnak sayar
+    quoted = " ".join("'" + re.sub("['\u2018\u2019\u201a\u201b]", r"\g<0>\g<0>", a) + "'" for a in argv)
+    encoded = base64.b64encode(f"& {quoted}".encode("utf-16-le")).decode("ascii")
+    return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
+
+
+def _is_ours(path: Path) -> bool:
+    """path yoksa ya da beyin.py'den söz eden geçerli bir JSON ise True."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+        json.loads(text)
+        for encoded in re.findall(r"-EncodedCommand ([A-Za-z0-9+/=]+)", text):
+            text += base64.b64decode(encoded).decode("utf-16-le")
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return "beyin.py" in text
+
+
+def install(root: Path) -> list[Path]:
+    """Üç istemcinin hook ayarlarını root altına yazar; yabancı ayar varsa hiçbirine dokunmaz."""
+    script = str(root / "beyin.py")
+
+    def argv(client: str, event: str) -> list[str]:
+        return [sys.executable, script, "hook", client, event]
+
+    turn = (("SessionStart", "start"), ("UserPromptSubmit", "prompt"), ("Stop", "stop"))
+    claude = {"hooks": {name: [{"hooks": [
+        {"type": "command", "command": sys.executable, "args": argv("claude", event)[1:]}]}]
+        for name, event in turn}}
+    codex = {"hooks": {name: [{"hooks": [
+        {"type": "command", "command": shlex.join(argv("codex", event)),
+         "commandWindows": win_command(argv("codex", event))}]}]
+        for name, event in turn}}
+    join = win_command if os.name == "nt" else shlex.join
+    antigravity = {"akilda": {
+        name: [{"type": "command", "command": join(argv("antigravity", event))}]
+        for name, event in (("SessionStart", "start"), ("PreInvocation", "prompt"), ("Stop", "stop"))}}
+
+    configs = {root / ".claude" / "settings.json": claude,
+               root / ".codex" / "hooks.json": codex,
+               root / ".agents" / "hooks.json": antigravity}
+    foreign = [str(path) for path in configs if not _is_ours(path)]
+    if foreign:
+        raise SystemExit("akılda: bu dosyalar senin ayarın gibi görünüyor, hiçbir şey yazılmadı:\n"
+                         + "\n".join(foreign))
+    for path in configs:
+        path.parent.mkdir(exist_ok=True)
+    for path, config in configs.items():
+        path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return list(configs)
+
+
 def main(argv: list[str]) -> int:
-    """`hook <istemci> <olay>`: stdin JSON, stdout JSON. Oturumu bozmamak için hep 0 döner."""
+    """`kur`: hook ayarlarını yazar. `hook <istemci> <olay>`: stdin JSON, stdout JSON;
+    oturumu bozmamak için hep 0 döner."""
+    if argv == ["kur"]:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+        for path in install(Path(__file__).resolve().parent):
+            print(f"yazıldı: {path}")
+        return 0
     out = None
     try:
         sys.stdin.reconfigure(encoding="utf-8-sig")

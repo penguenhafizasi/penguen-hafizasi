@@ -1,5 +1,7 @@
+import base64
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -297,6 +299,111 @@ class CliTest(unittest.TestCase):
         done = self.run_hook("başka", "olay", "{}")
         self.assertEqual(done.returncode, 0)
         self.assertEqual(done.stdout, b"")
+
+
+CONFIGS = (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json")
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "Şule Öz beyni"
+        self.root.mkdir()
+        shutil.copy(beyin.__file__, self.root / "beyin.py")
+
+    def config(self, name):
+        return json.loads((self.root / name).read_text(encoding="utf-8"))
+
+    def test_install_writes_three(self):
+        self.assertEqual(beyin.install(self.root), [self.root / name for name in CONFIGS])
+        claude, codex, antigravity = map(self.config, CONFIGS)
+        events = {"SessionStart": "start", "UserPromptSubmit": "prompt", "Stop": "stop"}
+        script = str(self.root / "beyin.py")
+        self.assertEqual(list(claude["hooks"]), list(events))
+        self.assertEqual(list(codex["hooks"]), list(events))
+        for name, event in events.items():
+            self.assertEqual(claude["hooks"][name], [{"hooks": [{
+                "type": "command", "command": sys.executable,
+                "args": [script, "hook", "claude", event]}]}])
+            argv = [sys.executable, script, "hook", "codex", event]
+            self.assertEqual(codex["hooks"][name], [{"hooks": [{
+                "type": "command", "command": shlex.join(argv),
+                "commandWindows": beyin.win_command(argv)}]}])
+        self.assertEqual(list(antigravity), ["akilda"])
+        join = beyin.win_command if os.name == "nt" else shlex.join
+        self.assertEqual(antigravity["akilda"], {
+            name: [{"type": "command", "command": join([sys.executable, script, "hook", "antigravity", event])}]
+            for name, event in (("SessionStart", "start"), ("PreInvocation", "prompt"), ("Stop", "stop"))})
+
+    def test_win_command(self):
+        command = beyin.win_command(["C:/a b/py.exe", "O'Brien \u2019 Şule"])
+        head, encoded = command.rsplit(" ", 1)
+        self.assertEqual(head, "powershell.exe -NoProfile -NonInteractive -EncodedCommand")
+        self.assertIn("& 'C:/a b/py.exe' 'O''Brien \u2019\u2019 Şule'",
+                      base64.b64decode(encoded).decode("utf-16-le"))
+
+    def test_install_twice_is_same(self):
+        beyin.install(self.root)
+        first = [(self.root / name).read_bytes() for name in CONFIGS]
+        beyin.install(self.root)
+        self.assertEqual([(self.root / name).read_bytes() for name in CONFIGS], first)
+
+    def test_install_accepts_own_encoded_command_only(self):
+        # betik yolu yalnız base64 içinde: dosya yine bizim sayılmalı
+        path = self.root / ".agents" / "hooks.json"
+        path.parent.mkdir()
+        command = beyin.win_command(["python", "eski/beyin.py"])
+        path.write_text(json.dumps({"akilda": {"Stop": [{"command": command}]}}), encoding="utf-8")
+        beyin.install(self.root)
+        self.assertIn("SessionStart", self.config(".agents/hooks.json")["akilda"])
+
+    def test_install_keeps_foreign_config(self):
+        foreign = (b'{"hooks": {}}', b"beyin.py {bozuk", b"\xff beyin.py",
+                   json.dumps({"command": beyin.win_command(["baska.py"])}).encode())
+        for name in CONFIGS:
+            for content in foreign:
+                for config in CONFIGS:
+                    shutil.rmtree((self.root / config).parent, ignore_errors=True)
+                path = self.root / name
+                path.parent.mkdir()
+                path.write_bytes(content)
+                with self.assertRaises(SystemExit) as caught:
+                    beyin.install(self.root)
+                self.assertIn(str(path), str(caught.exception))
+                self.assertEqual(path.read_bytes(), content)
+                self.assertEqual([c for c in CONFIGS if (self.root / c).exists()], [name])
+
+    def test_generated_command_runs(self):
+        (self.root / "bilgi").mkdir()
+        (self.root / "bilgi" / "okul.md").write_text("sınav İngilizce", encoding="utf-8")
+        beyin.install(self.root)
+        claude, codex, antigravity = map(self.config, CONFIGS)
+        claude = claude["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        codex = codex["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        env = os.environ | {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        for client, command, shell in (
+                ("claude", [claude["command"], *claude["args"]], False),
+                ("codex", codex["commandWindows" if os.name == "nt" else "command"], True),
+                ("antigravity", antigravity["akilda"]["PreInvocation"][0]["command"], True)):
+            payload = json.dumps(data_for(client, "İNGİLİZCE sınavı", session=client), ensure_ascii=False)
+            done = subprocess.run(command, shell=shell, input=payload.encode("utf-8"),
+                                  capture_output=True, env=env, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("sınav İngilizce", injected(client, json.loads(done.stdout.decode("utf-8-sig"))))
+            self.assertEqual(done.stderr, b"", client)
+
+    def test_cli_kur(self):
+        run = lambda: subprocess.run([sys.executable, str(self.root / "beyin.py"), "kur"],
+                                     capture_output=True, timeout=30)
+        done = run()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in CONFIGS:
+            self.assertIn(str(self.root / name), done.stdout.decode("utf-8"))
+        (self.root / CONFIGS[0]).write_text("{}", encoding="utf-8")
+        done = run()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(str(self.root / CONFIGS[0]), done.stderr.decode("utf-8"))
 
 
 if __name__ == "__main__":

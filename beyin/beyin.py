@@ -1,4 +1,6 @@
-"""akılda: ikinci beyin motoru."""
+"""Penguen Hafızası: ikinci beyin motoru."""
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
@@ -167,7 +169,7 @@ def handle(client: str, event: str, data: dict, root: Path) -> dict | None:
 
 ENCODED = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
 # kur'un yazdığı anahtarlar; başkası varsa dosyada kullanıcının ayarı vardır
-OUR_KEYS = {"hooks", "akilda", "SessionStart", "UserPromptSubmit", "PreInvocation", "Stop",
+OUR_KEYS = {"hooks", "penguen-hafizasi", "SessionStart", "UserPromptSubmit", "PreInvocation", "Stop",
             "type", "command", "args", "commandWindows"}
 
 
@@ -237,7 +239,7 @@ def install(root: Path) -> list[Path]:
          "commandWindows": win_command(argv("codex", event))}]}]
         for name, event in turn}}
     join = win_command if os.name == "nt" else shlex.join
-    antigravity = {"akilda": {
+    antigravity = {"penguen-hafizasi": {
         name: [{"type": "command", "command": join(argv("antigravity", event))}]
         for name, event in (("SessionStart", "start"), ("PreInvocation", "prompt"), ("Stop", "stop"))}}
 
@@ -246,7 +248,7 @@ def install(root: Path) -> list[Path]:
                root / ".agents" / "hooks.json": antigravity}
     foreign = [str(path) for path in configs if not _is_ours(path)]
     if foreign:
-        raise SystemExit("akılda: bu dosyalar senin ayarın gibi görünüyor, hiçbir şey yazılmadı:\n"
+        raise SystemExit("Penguen Hafızası: bu dosyalar senin ayarın gibi görünüyor, hiçbir şey yazılmadı:\n"
                          + "\n".join(foreign)
                          + "\nHook'ları elle birleştir ya da dosyayı yeniden adlandırıp `kur`u tekrar çalıştır.")
     try:
@@ -255,13 +257,16 @@ def install(root: Path) -> list[Path]:
         for path, config in configs.items():
             path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except OSError as error:
-        raise SystemExit(f"akılda: {path} yazılamadı: {error.strerror}")
+        raise SystemExit(f"Penguen Hafızası: {path} yazılamadı: {error.strerror}")
     return list(configs)
 
 
 def main(argv: list[str]) -> int:
     """`kur`: hook ayarlarını yazar. `hook <istemci> <olay>`: stdin JSON, stdout JSON;
     oturumu bozmamak için hep 0 döner."""
+    if sys.version_info < (3, 11):
+        print("Penguen Hafızası: Python 3.11 ya da üstü gerekli.", file=sys.stderr)
+        return 0
     if argv == ["kur"]:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
@@ -281,7 +286,7 @@ def main(argv: list[str]) -> int:
             raise ValueError("stdin bir JSON nesnesi değil")
         out = handle(client, event, data, Path(__file__).resolve().parent)
     except Exception as error:
-        print(f"akılda: {error!r}", file=sys.stderr)
+        print(f"Penguen Hafızası: {error!r}", file=sys.stderr)
     if out is None and "antigravity" in argv:
         out = {}
     if out is not None:

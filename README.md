@@ -1,6 +1,6 @@
-<img src="assets/logo.svg" alt="akılda logosu" width="240">
+<img src="assets/logo.png" alt="Penguen Hafızası logosu" width="240">
 
-# akılda
+# Penguen Hafızası
 
 Yapay zekâ ajanın için Türkçe bir ikinci beyin ve bir katalog. **Penguen Hafızası** yapımı.
 
@@ -38,9 +38,10 @@ Sonra ajanını `beyin/` klasöründe aç.
 
 | Ne | Durum |
 |---|---|
-| Claude Code ile canlı kullanım | denenmedi |
+| Claude Code ile hafıza yükleme (2.1.354, Windows, 24.12.2026) | çalıştı |
 | Codex ile canlı kullanım | denenmedi |
-| Antigravity ile canlı kullanım | denenmedi |
+| Oturum sonu özeti (Stop hook) | denenmedi |
+| Antigravity CLI ile hafıza yükleme (1.6.0, Windows, 24.12.2026) | çalıştı |
 | macOS ve Linux | denenmedi |
 | Katalogdaki repo, skill ve plugin'ler | denenmedi |
 

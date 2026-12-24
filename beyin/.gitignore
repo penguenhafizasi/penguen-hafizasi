@@ -1,0 +1,5 @@
+.durum/
+.claude/
+.codex/
+.agents/hooks.json
+__pycache__/

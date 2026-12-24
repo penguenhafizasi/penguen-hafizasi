@@ -331,9 +331,9 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(codex["hooks"][name], [{"hooks": [{
                 "type": "command", "command": shlex.join(argv),
                 "commandWindows": beyin.win_command(argv)}]}])
-        self.assertEqual(list(antigravity), ["akilda"])
+        self.assertEqual(list(antigravity), ["penguen-hafizasi"])
         join = beyin.win_command if os.name == "nt" else shlex.join
-        self.assertEqual(antigravity["akilda"], {
+        self.assertEqual(antigravity["penguen-hafizasi"], {
             name: [{"type": "command", "command": join([sys.executable, script, "hook", "antigravity", event])}]
             for name, event in (("SessionStart", "start"), ("PreInvocation", "prompt"), ("Stop", "stop"))})
 
@@ -355,9 +355,9 @@ class InstallTest(unittest.TestCase):
         path = self.root / ".agents" / "hooks.json"
         path.parent.mkdir()
         command = beyin.win_command(["python", "eski/beyin.py", "hook", "antigravity", "stop"])
-        path.write_text(json.dumps({"akilda": {"Stop": [{"command": command}]}}), encoding="utf-8")
+        path.write_text(json.dumps({"penguen-hafizasi": {"Stop": [{"command": command}]}}), encoding="utf-8")
         beyin.install(self.root)
-        self.assertIn("SessionStart", self.config(".agents/hooks.json")["akilda"])
+        self.assertIn("SessionStart", self.config(".agents/hooks.json")["penguen-hafizasi"])
 
     def test_install_keeps_foreign_config(self):
         foreign = (b'{"hooks": {}}', b"beyin.py {bozuk", b"\xff beyin.py",
@@ -423,7 +423,7 @@ class InstallTest(unittest.TestCase):
         for client, command, shell in (
                 ("claude", [claude["command"], *claude["args"]], False),
                 ("codex", codex["commandWindows" if os.name == "nt" else "command"], True),
-                ("antigravity", antigravity["akilda"]["PreInvocation"][0]["command"], True)):
+                ("antigravity", antigravity["penguen-hafizasi"]["PreInvocation"][0]["command"], True)):
             payload = json.dumps(data_for(client, "İNGİLİZCE sınavı", session=client), ensure_ascii=False)
             done = subprocess.run(command, shell=shell, input=payload.encode("utf-8"),
                                   capture_output=True, env=env, timeout=60)

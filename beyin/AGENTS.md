@@ -1,4 +1,4 @@
-# akılda
+# Penguen Hafızası
 
 Bu klasör kullanıcının ikinci beynidir. Sen de bu beyni okuyan ve güncel tutan yapay zekâ ajanısın. Kullanıcıyla Türkçe konuş; başka bir dil isterse ona uy.
 

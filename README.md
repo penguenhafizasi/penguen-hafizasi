@@ -49,3 +49,5 @@ Otomatik testler var (`beyin/` içinden `py -3 -m unittest discover -s ../tests 
 ## Lisans
 
 [MIT](LICENSE). Katalogda link verilen projeler kendi lisanslarına tabidir.
+
+Bu deponun fork'unu kendi notların için kullanma: herkese açık bir deponun fork'u gizli yapılamaz. Kendi gizli depona kopyala.
